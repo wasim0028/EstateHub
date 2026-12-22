@@ -1,0 +1,19 @@
+# .dockerignore
+node_modules
+.next
+.git
+.gitignore
+.env
+.env.local
+.env.production
+*.md
+!README.md
+.github
+.vscode
+.idea
+coverage
+.nyc_output
+dist
+build
+Dockerfile*
+docker-compose*.yml
