@@ -2,6 +2,7 @@
 
 /** @type {import("next").NextConfig} */
 const nextConfig = {
+  output: 'standalone', // <--- THIS IS THE MAGIC LINE THAT FIXES THE ERROR
   images: {
     remotePatterns: [
       // Cloudinary

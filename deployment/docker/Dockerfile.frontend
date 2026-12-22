@@ -52,6 +52,6 @@ EXPOSE 3000
 
 # Healthcheck for K8s Liveness/Readiness probes
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-  CMD ["wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:3000/healthz"]
+  CMD ["wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:3000/"]
 
 CMD ["node", "server.js"]

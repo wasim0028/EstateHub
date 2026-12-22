@@ -1,18 +1,13 @@
 # syntax=docker/dockerfile:1
 
-# ── Build Arguments ─────────────────────────────────────────
 ARG PYTHON_VERSION=3.11
-ARG VERSION=unknown
-ARG COMMIT_SHA=unknown
-ARG BUILD_DATE=unknown
 
 # ── Stage 1: Compile dependencies ───────────────────────────
 FROM python:${PYTHON_VERSION}-slim AS builder
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
 
-# Install build dependencies for C-extensions (psycopg2)
+# Install build deps for C-extensions (psycopg2)
 RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc libpq-dev && \
     rm -rf /var/lib/apt/lists/*
@@ -24,23 +19,17 @@ RUN pip install --upgrade "setuptools<81"
 
 COPY backend/requirements.txt .
 
-# Install Python packages with pip cache
-RUN --mount=type=cache,id=estate-hub-pip,target=/root/.cache/pip \
-    pip install --prefix=/install -r requirements.txt
+# Create a virtual environment and install dependencies
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+RUN pip install --no-cache-dir -r requirements.txt
 
 # ── Stage 2: Production Runtime ─────────────────────────────
 FROM python:${PYTHON_VERSION}-slim AS backend
 
-LABEL org.opencontainers.image.title="EstateHub Backend" \
-      org.opencontainers.image.version="${VERSION}" \
-      org.opencontainers.image.revision="${COMMIT_SHA}" \
-      org.opencontainers.image.created="${BUILD_DATE}"
-
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    DJANGO_ENV=production \
-    PATH="/install/bin:$PATH" \
-    PYTHONPATH="/install/lib/python${PYTHON_VERSION}/site-packages"
+    DJANGO_ENV=production
 
 # Install runtime dependencies (libpq5 for psycopg2, curl for healthcheck)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -53,8 +42,9 @@ RUN groupadd -r django && \
 
 WORKDIR /app
 
-# Copy compiled Python packages from builder
-COPY --from=builder /install /install
+# Copy the virtual environment from the builder (Guarantees Django is found!)
+COPY --from=builder /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
 # Copy backend source code
 COPY backend/ .
@@ -84,7 +74,7 @@ ENV GUNICORN_WORKERS=3 \
     GUNICORN_ERROR_LOGFILE=-
 
 # ⚠️ Replace 'estatehub' with your actual Django project folder name
-CMD ["sh", "-c", "gunicorn estatehub.wsgi:application \
+CMD ["sh", "-c", "gunicorn config.wsgi:application \
       --bind ${GUNICORN_BIND} \
       --workers ${GUNICORN_WORKERS} \
       --threads ${GUNICORN_THREADS} \
@@ -94,8 +84,13 @@ CMD ["sh", "-c", "gunicorn estatehub.wsgi:application \
       --error-logfile ${GUNICORN_ERROR_LOGFILE}"]
 
 # ── Stage 3: Database Migration Job ─────────────────────────
-# Used by ArgoCD as a PreSync hook before the main rollout
+#FROM backend AS migrate
+
+#USER django
+#CMD ["python", "manage.py", "migrate", "--noinput"]
+# ── Stage 3: Database Migration Job ─────────────────────────
 FROM backend AS migrate
 
 USER django
-CMD ["python", "manage.py", "migrate", "--noinput"]
+# Explicitly use the venv python to bypass any PATH issues
+CMD ["/opt/venv/bin/python", "manage.py", "migrate", "--noinput"]

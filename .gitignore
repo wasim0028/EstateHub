@@ -1,6 +1,13 @@
 # ─────────────────────────────────────────────
 # SECRETS — never commit these
 # ─────────────────────────────────────────────
+
+.env
+.env.local
+node_modules/
+__pycache__/
+.next/
+venv/
 .env
 .env.*
 !.env.example

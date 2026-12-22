@@ -1,0 +1,134 @@
+services:
+  # ── 1. PostgreSQL Database ────────────────────────────────
+  db:
+    image: postgres:15-alpine
+    container_name: estatehub-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - estatehub-net
+
+  # ── 2. Database Migration Job ─────────────────────────────
+  # Runs migrations and exits. Backend waits for this to succeed.
+  backend-migrate:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.backend
+      target: migrate
+    container_name: estatehub-migrate
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
+      DJANGO_DEBUG: "True"
+      #ALLOWED_HOSTS: "*"
+      # These are the crucial variables that tell Django where the DB is!
+      DB_HOST: db
+      DB_PORT: 5432
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      USE_SQLITE: "False"
+    env_file:
+      - .env
+    networks:
+      - estatehub-net
+  # ── 3. Django Backend (Gunicorn) ──────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.backend
+      target: backend
+    container_name: estatehub-backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      backend-migrate:
+        condition: service_completed_successfully
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY}
+      DJANGO_DEBUG: "False"
+      DB_NAME: ${POSTGRES_DB}
+      DB_USER: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_HOST: db
+      DB_PORT: 5432
+      USE_SQLITE: "False"
+      USE_S3: "${USE_S3:-False}"
+      RAZORPAY_KEY_ID: ${RAZORPAY_KEY_ID}
+      RAZORPAY_KEY_SECRET: ${RAZORPAY_KEY_SECRET}
+      RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET}
+      GUNICORN_WORKERS: 3
+      GUNICORN_THREADS: 2
+    volumes:
+      - media_data:/app/media
+    # Prevent logs from filling up the EC2 disk
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    env_file:
+      - .env
+    networks:
+      - estatehub-net
+
+  # ── 4. Next.js Frontend ───────────────────────────────────
+  frontend:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.frontend
+      target: frontend
+    container_name: estatehub-frontend
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: "/api"
+      NODE_ENV: production
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - estatehub-net
+
+  # ── 5. Nginx Reverse Proxy (Entry Point) ──────────────────
+  nginx:
+    build:
+      context: .
+      dockerfile: deployment/docker/Dockerfile.nginx
+    container_name: estatehub-nginx
+    restart: unless-stopped
+    depends_on:
+      - backend
+      - frontend
+    ports:
+      - "80:8080"
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - estatehub-net
+
+volumes:
+  postgres_data:
+  media_data:
+
+networks:
+  estatehub-net:
+    driver: bridge
