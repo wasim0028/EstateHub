@@ -73,6 +73,8 @@ services:
       RAZORPAY_WEBHOOK_SECRET: ${RAZORPAY_WEBHOOK_SECRET}
       GUNICORN_WORKERS: 3
       GUNICORN_THREADS: 2
+    env_file:
+      - .env
     volumes:
       - media_data:/app/media
     # Prevent logs from filling up the EC2 disk
@@ -97,6 +99,8 @@ services:
     environment:
       NEXT_PUBLIC_API_URL: "/api"
       NODE_ENV: production
+    env_file:
+      - .env
     logging:
       driver: "json-file"
       options:
