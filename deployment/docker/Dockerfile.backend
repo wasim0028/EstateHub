@@ -1,96 +1,36 @@
 # syntax=docker/dockerfile:1
-
 ARG PYTHON_VERSION=3.11
 
 # ── Stage 1: Compile dependencies ───────────────────────────
 FROM python:${PYTHON_VERSION}-slim AS builder
-
 ENV PYTHONDONTWRITEBYTECODE=1
-
-# Install build deps for C-extensions (psycopg2)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        gcc libpq-dev && \
-    rm -rf /var/lib/apt/lists/*
-
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libpq-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
-
-# ⚠️ CRITICAL: Razorpay 1.4.2 requires setuptools < 81
 RUN pip install --upgrade "setuptools<81"
-
 COPY backend/requirements.txt .
-
-# Create a virtual environment and install dependencies
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 RUN pip install --no-cache-dir -r requirements.txt
 
 # ── Stage 2: Production Runtime ─────────────────────────────
 FROM python:${PYTHON_VERSION}-slim AS backend
-
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    DJANGO_ENV=production
-
-# Install runtime dependencies (libpq5 for psycopg2, curl for healthcheck)
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        libpq5 curl && \
-    rm -rf /var/lib/apt/lists/*
-
-# Create non-root user matching K8s securityContext (UID 1000)
-RUN groupadd -r django && \
-    useradd -r -g django -d /app -s /sbin/nologin -u 1000 django
-
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DJANGO_ENV=production
+RUN apt-get update && apt-get install -y --no-install-recommends libpq5 curl && rm -rf /var/lib/apt/lists/*
+RUN groupadd -r django && useradd -r -g django -d /app -s /sbin/nologin -u 1000 django
 WORKDIR /app
-
-# Copy the virtual environment from the builder (Guarantees Django is found!)
 COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
-
-# Copy backend source code
 COPY backend/ .
-
-# Collect static files (requires a dummy secret key at build time)
 ENV DJANGO_SECRET_KEY=build-time-dummy-do-not-use-in-production
 RUN python manage.py collectstatic --noinput || true
-
-# Fix permissions for media/static directories
-RUN mkdir -p /app/media /app/staticfiles && \
-    chown -R django:django /app
-
+RUN mkdir -p /app/media /app/staticfiles && chown -R django:django /app
 USER django
 EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD curl -f http://127.0.0.1:8000/api/health/ || exit 1
+ENV GUNICORN_WORKERS=3 GUNICORN_THREADS=2 GUNICORN_TIMEOUT=120 GUNICORN_GRACEFUL_TIMEOUT=30 GUNICORN_BIND=0.0.0.0:8000 GUNICORN_ACCESS_LOGFILE=- GUNICORN_ERROR_LOGFILE=-
+CMD ["sh", "-c", "gunicorn config.wsgi:application --bind ${GUNICORN_BIND} --workers ${GUNICORN_WORKERS} --threads ${GUNICORN_THREADS} --timeout ${GUNICORN_TIMEOUT} --graceful-timeout ${GUNICORN_GRACEFUL_TIMEOUT} --access-logfile ${GUNICORN_ACCESS_LOGFILE} --error-logfile ${GUNICORN_ERROR_LOGFILE}"]
 
-# Healthcheck hitting your Django /api/health/ endpoint
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD curl -f http://127.0.0.1:8000/api/health/ || exit 1
-
-# Gunicorn configuration via environment variables
-ENV GUNICORN_WORKERS=3 \
-    GUNICORN_THREADS=2 \
-    GUNICORN_TIMEOUT=120 \
-    GUNICORN_GRACEFUL_TIMEOUT=30 \
-    GUNICORN_BIND=0.0.0.0:8000 \
-    GUNICORN_ACCESS_LOGFILE=- \
-    GUNICORN_ERROR_LOGFILE=-
-
-# ⚠️ Replace 'estatehub' with your actual Django project folder name
-CMD ["sh", "-c", "gunicorn config.wsgi:application \
-      --bind ${GUNICORN_BIND} \
-      --workers ${GUNICORN_WORKERS} \
-      --threads ${GUNICORN_THREADS} \
-      --timeout ${GUNICORN_TIMEOUT} \
-      --graceful-timeout ${GUNICORN_GRACEFUL_TIMEOUT} \
-      --access-logfile ${GUNICORN_ACCESS_LOGFILE} \
-      --error-logfile ${GUNICORN_ERROR_LOGFILE}"]
-
-# ── Stage 3: Database Migration Job ─────────────────────────
-#FROM backend AS migrate
-
-#USER django
-#CMD ["python", "manage.py", "migrate", "--noinput"]
 # ── Stage 3: Database Migration Job ─────────────────────────
 FROM backend AS migrate
-
 USER django
-# Explicitly use the venv python to bypass any PATH issues
 CMD ["/opt/venv/bin/python", "manage.py", "migrate", "--noinput"]
