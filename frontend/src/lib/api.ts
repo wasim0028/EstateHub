@@ -20,6 +20,9 @@ import { PropertyFilters, PaginatedResponse, PropertyCard, Property, Locality } 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api";
 
+// Server-facing URL (absolute, required by Node.js fetch inside Docker)
+const SERVER_API_BASE_URL = (process.env.DJANGO_API_URL ?? "http://backend:8000") + "/api";
+
 const COOKIE_ACCESS = "re_access_token";
 const COOKIE_REFRESH = "re_refresh_token";
 
@@ -45,7 +48,13 @@ export async function serverFetch<T>(
     ...options.headers,
   };
 
-  const res = await fetch(`${API_BASE_URL}${path}`, {
+  /* const res = await fetch(`${API_BASE_URL}${path}`, {
+    ...options,
+    headers,
+  });*/
+
+  // ✅ FIXED: Uses the absolute server-side URL
+  const res = await fetch(`${SERVER_API_BASE_URL}${path}`, {
     ...options,
     headers,
   });
